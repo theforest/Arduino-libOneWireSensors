@@ -1,5 +1,5 @@
 /* OneWire Sensors Library for Arduino
- * Version: 1.0 By: Kamots http://theforest.us/lab/
+ * Version: 1.1 By: Kamots http://theforest.us/lab/
  * Copyright 2013 kamotswind
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
