@@ -129,12 +129,17 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
 #if SUPPORT_IBUTTON
     if (devT == DS1922L_1923) {
       delay(600); // Must wait this long for full resolution conversion
+    } else
+#endif
+    if (devT == DS18S20_1820) {
+      // DS18S20/DS1820/DS1920 have fixed 12 bit conversion (tCONV 750 ms max per datasheet).
+      // This also satisfies the DS1920 requirement to hold a strong pullup for
+      // 0.5 s after Convert T, because write(0x44, 1) leaves the line actively
+      // driven HIGH until the next reset().
+      delay(750);
     } else {
-#endif
-	  delay(100); // 9 bit resolution conversion delay
-#if SUPPORT_IBUTTON
-	}
-#endif
+      delay(100); // DS18B20/DS1822 at 9 bit resolution (tCONV 93.75 ms)
+    }
 
     present = ds.reset();
     ds.select(addr);
@@ -178,7 +183,8 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
 #endif
         default:
 #if SUPPORT_DS18X20
-		  celsius = (float)((data[1] << 8) | data[0]) / 16.0;
+		  // Cast through int16_t so negative temps sign correctly on boards with 32 bit int
+		  celsius = (float)(int16_t)(((uint16_t)data[1] << 8) | data[0]) / 16.0;
 #else
 		  celsius = 0;
 #endif
@@ -193,7 +199,8 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
 #endif
         default:
 #if SUPPORT_DS18X20
-          celsius = ((int32_t)((data[1] << 8) | data[0]) * 1000) / 16;
+          // Cast through int16_t so negative temps sign correctly on boards with 32 bit int
+          celsius = ((int32_t)(int16_t)(((uint16_t)data[1] << 8) | data[0]) * 1000) / 16;
 #else
 		  celsius = 0;
 #endif
