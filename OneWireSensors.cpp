@@ -20,9 +20,9 @@
 #include <OneWire.h> // version 2.1 of this library seems to work best
 
 #if USE_FLOAT
-int OneWireSensors::getOWTemps(OneWire::OneWire ds, float *temps, uint16_t *ids, int maxdevs) {
+int OneWireSensors::getOWTemps(OneWire& ds, float *temps, uint16_t *ids, int maxdevs) {
 #else
-int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, int maxdevs) {
+int OneWireSensors::getOWTemps(OneWire& ds, int *temps, uint16_t *ids, int maxdevs) {
 #endif
   DeviceType devT;
   byte present = 0;
@@ -37,6 +37,8 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
 #else
   int32_t celsius;
 #endif
+
+  if (maxdevs <= 0) return 0; // Guard: a negative maxdevs would wrap into a huge memset size
 
   memset(temps, 0, maxdevs*sizeof(temps[0])); // Need to clear the arrays, otherwise you may get invaid/old data
   memset(ids, 0x0, maxdevs*sizeof(ids[0]));
@@ -70,10 +72,11 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
 	  case 0x21: // DS1921G, DS1921H, DS1921Z (only DS1921G has been tested)
         devT = DS1921G;
         break;
-      case 0x41: // DS1923, DS1922L, DS1922T, DS1922E
+      case 0x41: { // DS1923, DS1922L, DS1922T, DS1922E
         ds.reset();
         ds.select(addr);
-        ds.write_bytes((uint8_t[]){0x69, 0x26, 0x02}, 3, false); // Read Address 0226 (device type)
+        uint8_t cmd[] = {0x69, 0x26, 0x02}; // Read Address 0226 (device type)
+        ds.write_bytes(cmd, 3, false);
         for (int i = 0; i < 8; i++) ds.write(0xFF);
         ds.read_bytes(data, 9);
         if (data[0] == 64) { // DS1922L
@@ -84,6 +87,7 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
           devT = UNSUPPORTED; // Others in this series haven't been tested
         }
         break;
+      }
 #endif
       default:
         devT = UNSUPPORTED;
@@ -97,7 +101,8 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
     ds.select(addr);
 #if SUPPORT_IBUTTON
     if (devT == DS1922L_1923) {
-      ds.write_bytes((uint8_t[]){0x69, 0x12, 0x02}, 3, false); // Request configuration data
+      uint8_t cmd[] = {0x69, 0x12, 0x02}; // Request configuration data
+      ds.write_bytes(cmd, 3, false);
       for (int i = 0; i < 8; i++) ds.write(0xFF);
       ds.read_bytes(data, 9);
       ds.reset();
@@ -115,7 +120,8 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
         ds.reset();
         ds.select(addr);
         if(data[4] != 0x1F) { // Check if resolution isn't 9 bits
-          ds.write_bytes((uint8_t[]){0x4E,0x50,0x05,0x1F,0x48}, 5, true); // Change resolution to 9 bits
+          uint8_t cmd[] = {0x4E,0x50,0x05,0x1F,0x48}; // Change resolution to 9 bits
+          ds.write_bytes(cmd, 5, true);
           ds.reset();
           ds.select(addr);
         }
@@ -146,9 +152,11 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
     if (present) {
 #if SUPPORT_IBUTTON
       if (devT == DS1921G) {
-        ds.write_bytes((uint8_t[]){0xF0, 0x11, 0x02}, 3); // Command to get memory with temperature data
+        uint8_t cmd[] = {0xF0, 0x11, 0x02}; // Command to get memory with temperature data
+        ds.write_bytes(cmd, 3);
       } else if (devT == DS1922L_1923) {
-        ds.write_bytes((uint8_t[]){0x69, 0x0C, 0x02}, 3); // Command to get memory with temperature data
+        uint8_t cmd[] = {0x69, 0x0C, 0x02}; // Command to get memory with temperature data
+        ds.write_bytes(cmd, 3);
         for (int i = 0; i < 8; i++) ds.write(0xFF);
       } else {
 #endif
@@ -181,6 +189,23 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
           celsius = ((float)data[0] / 2.0f) - 40.0f;
           break;
 #endif
+#if SUPPORT_DS18X20
+        case DS18S20_1820: {
+          // DS18S20/DS1820/DS1920: 16-bit sign-extended value in 0.5 degC units,
+          // with -0.25 degC offset and COUNT_REMAIN/COUNT_PER_C correction
+          // (datasheet "Operation - Measuring Temperature"; cf. Linux w1_therm.c).
+          int32_t t;
+          if (data[1] == 0)
+            t = ((int32_t)data[0] >> 1) * 1000;             // positive
+          else
+            t = (-(int32_t)(0x100 - data[0]) >> 1) * 1000;  // negative
+          t -= 250;
+          if (data[7]) // COUNT_PER_C (hardwired to 16); skip correction if invalid
+            t += (int32_t)(1000 * ((int32_t)data[7] - (int32_t)data[6]) / (int32_t)data[7]);
+          celsius = t / 1000.0f;
+          break;
+        }
+#endif
         default:
 #if SUPPORT_DS18X20
 		  // Cast through int16_t so negative temps sign correctly on boards with 32 bit int
@@ -196,6 +221,23 @@ int OneWireSensors::getOWTemps(OneWire::OneWire ds, int *temps, uint16_t *ids, i
         case DS1921G:
           celsius = (((int32_t)data[0] * 1000) / 2) - 40000;
           break;
+#endif
+#if SUPPORT_DS18X20
+        case DS18S20_1820: {
+          // DS18S20/DS1820/DS1920: 16-bit sign-extended value in 0.5 degC units,
+          // with -0.25 degC offset and COUNT_REMAIN/COUNT_PER_C correction
+          // (datasheet "Operation - Measuring Temperature"; cf. Linux w1_therm.c).
+          int32_t t;
+          if (data[1] == 0)
+            t = ((int32_t)data[0] >> 1) * 1000;             // positive
+          else
+            t = (-(int32_t)(0x100 - data[0]) >> 1) * 1000;  // negative
+          t -= 250;
+          if (data[7]) // COUNT_PER_C (hardwired to 16); skip correction if invalid
+            t += (int32_t)(1000 * ((int32_t)data[7] - (int32_t)data[6]) / (int32_t)data[7]);
+          celsius = t; // millidegrees
+          break;
+        }
 #endif
         default:
 #if SUPPORT_DS18X20
